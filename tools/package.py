@@ -49,7 +49,7 @@ with tempfile.TemporaryDirectory(dir=out) as temp:
     if rid.startswith("osx"):
         plist = dict(CFBundleName='MetaClean', CFBundleDisplayName='净签', CFBundleExecutable='MetaClean',
             CFBundlePackageType='APPL', CFBundleIconFile='AppIcon.icns', CFBundleIdentifier='app.metaclean.desktop',
-            CFBundleShortVersionString='1.0.0', CFBundleVersion='1', CFBundleInfoDictionaryVersion='6.0',
+            CFBundleShortVersionString='1.0.1', CFBundleVersion='2', CFBundleInfoDictionaryVersion='6.0',
             LSMinimumSystemVersion='14.0', NSHighResolutionCapable=True,
             NSPrincipalClass='NSApplication', NSHumanReadableCopyright='MetaClean')
         (base/'Info.plist').write_bytes(plistlib.dumps(plist))
@@ -72,7 +72,7 @@ with tempfile.TemporaryDirectory(dir=out) as temp:
         assert (dest/'MetaClean.exe').exists()
         notices(stage)
     label = {"win-x64":"Windows-x64","osx-arm64":"macOS-AppleSilicon","osx-x64":"macOS-Intel"}[rid]
-    target = out / f'MetaClean-1.0.0-{label}.zip'
+    target = out / f'MetaClean-1.0.1-{label}.zip'
     with zipfile.ZipFile(target,'w',zipfile.ZIP_DEFLATED,compresslevel=6) as z:
         for p in sorted(stage.rglob('*')):
             if p.is_file():

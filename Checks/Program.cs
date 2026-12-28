@@ -5,6 +5,8 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Skia;
 using Avalonia.Threading;
+using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 using MetaClean;
 using MetaClean.Core;
 using PdfSharp.Pdf;
@@ -52,6 +54,52 @@ try
     }
     var docs = new[] { Fixture(".docx"), Fixture(".xlsx"), Fixture(".pptx") };
     string target = "清风 & <River>";
+    var sourceDoc = docs[0];
+    var initial = Documents.Inspect(sourceDoc);
+    using (var editor = File.Open(sourceDoc, FileMode.Open, FileAccess.ReadWrite, FileShare.Read))
+    {
+        if (OperatingSystem.IsWindows())
+            Rejected(() => File.Open(sourceDoc, FileMode.Open, FileAccess.Read, FileShare.Read).Dispose(),
+                "reproduce previous Windows sharing violation");
+        var opened = Documents.Inspect(sourceDoc);
+        var snapshot = Documents.Write(opened, target);
+        Assert(opened == initial && snapshot.Fields.Author == target, "read and copy during shared editing");
+        try
+        {
+            Documents.Write(opened, replace: true);
+            throw new Exception("Overwrote an open document");
+        }
+        catch (DocumentBusyException e) { Assert(e.Message.Contains("无法覆盖"), "preserve open original"); }
+    }
+    Assert(Documents.Inspect(sourceDoc) == initial, "source unchanged after shared copy");
+    using (var locked = File.Open(sourceDoc, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+    {
+        try
+        {
+            Documents.Inspect(sourceDoc);
+            throw new Exception("Exclusive lock ignored");
+        }
+        catch (DocumentBusyException e) { Assert(e.Message.Contains("重试"), "localized exclusive-lock message"); }
+    }
+    using (var transient = File.Open(sourceDoc, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+    {
+        var unlock = Task.Run(() => { Thread.Sleep(100); transient.Dispose(); });
+        Assert(Documents.Inspect(sourceDoc) == initial, "automatic retry after temporary lock");
+        unlock.GetAwaiter().GetResult();
+    }
+    var changed = Path.Combine(dir, "正在编辑.docx");
+    File.Copy(sourceDoc, changed);
+    var prior = Documents.Inspect(changed);
+    File.Copy(docs[1], changed, true);
+    try
+    {
+        Documents.Write(prior);
+        throw new Exception("Stale preview used");
+    }
+    catch (DocumentChangedException)
+    {
+        Assert(!File.Exists(Path.Combine(dir, "正在编辑_净签.docx")), "reject stale copy");
+    }
     foreach (var p in docs)
     {
         var input = Documents.Inspect(p);
@@ -120,7 +168,24 @@ try
         task.GetAwaiter().GetResult();
         Dispatcher.UIThread.RunJobs();
     }
+    using (var blocker = File.Open(docs[0], FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+    {
+        Wait(window.AddFiles([docs[0]]));
+        Assert(!window.FindControl<Button>("RunButton")!.IsEnabled, "locked file cannot be processed");
+        Capture("busy");
+    }
+    var retry = window.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == "重试");
+    retry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    async Task UntilReady()
+    {
+        while (!window.FindControl<Grid>("Workspace")!.IsEnabled) await Task.Delay(5);
+    }
+    Wait(UntilReady());
+    Assert(window.FindControl<Button>("RunButton")!.IsEnabled, "retry in place after release");
+    using (var blocker = File.Open(docs[1], FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        Wait(window.AddFiles([docs[1]]));
     Wait(window.AddFiles(docs.Concat(docs)));
+    Assert(!window.GetVisualDescendants().OfType<Button>().Any(b => b.Content as string == "重试"), "re-add failed item");
     Assert(window.FindControl<StackPanel>("Rows")!.Children.Count == docs.Length, "desktop import + deduplication");
     window.FindControl<RadioButton>("Custom")!.IsChecked = true;
     window.FindControl<TextBox>("Author")!.Text = "示例作者";

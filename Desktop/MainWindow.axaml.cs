@@ -100,7 +100,12 @@ public partial class MainWindow : Window
     }
 
     static string Message(Exception ex) => ex switch {
-        InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException => ex.Message,
+        DocumentBusyException or DocumentChangedException => ex.Message,
+        IOException e when Documents.IsBusy(e) => "文件正在被占用。请保存并关闭文档后点「重试」。",
+        FileNotFoundException or DirectoryNotFoundException => "未找到文件。请确认文件还在原位置，或重新选择文件。",
+        UnauthorizedAccessException => "没有访问权限。请将文档另存到可读写的文件夹后重新添加。",
+        PathTooLongException => "文件路径过长。请缩短文件名或移至上级文件夹。",
+        InvalidDataException or IOException or ArgumentException => ex.Message,
         System.Xml.XmlException => "属性 XML 损坏或不受支持。",
         PdfSharp.Pdf.IO.PdfReaderException => "PDF 已加密、损坏或不受支持。",
         _ => "处理失败，原件未改动。请检查文档是否完整。"
@@ -117,21 +122,41 @@ public partial class MainWindow : Window
     {
         if (working) return;
         var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-        var found = new HashSet<string>(files.Select(x => x.Path), comparer);
-        var add = paths.Where(p => found.Add(p)).ToList();
-        if (add.Count == 0) return;
+        var existing = files.ToDictionary(f => f.Path, comparer);
+        var pending = new List<Entry>();
+        foreach (var path in paths.Distinct(comparer))
+        {
+            if (!existing.TryGetValue(path, out var entry))
+            {
+                entry = new Entry(path);
+                files.Add(entry);
+            }
+            else if (entry.Error == null) continue;
+            pending.Add(entry);
+        }
+        if (pending.Count == 0) return;
+        await ReadEntries(pending);
+    }
+
+    async Task ReadEntries(List<Entry> pending)
+    {
+        if (working) return;
         Busy(true);
         try
         {
-            foreach (var p in add)
+            foreach (var item in pending)
             {
-                Status.Text = "正在读取  " + Path.GetFileName(p);
-                var item = new Entry(p);
-                try { item.Preview = await Task.Run(() => Documents.Inspect(p)); }
+                Status.Text = "正在读取  " + Path.GetFileName(item.Path);
+                item.Preview = null;
+                item.Error = null;
+                item.Result = null;
+                try { item.Preview = await Task.Run(() => Documents.Inspect(item.Path)); }
                 catch (Exception e) { item.Error = Message(e); }
-                files.Add(item);
             }
-            Status.Text = $"已添加 {add.Count} 个文件，可点击「属性」查看详情。";
+            int failed = files.Count(x => x.Error != null);
+            Status.Text = failed > 0
+                ? $"有 {failed} 个文件未处理。请查看提示，解决后点「重试」。"
+                : "已读取磁盘上的文件。编辑中的文档请先保存，未保存的修改不会写入副本。";
         }
         finally { Busy(false); }
     }
@@ -188,11 +213,21 @@ public partial class MainWindow : Window
         }
         if (item.Error != null) Line(item.Error, "#B34228", 12);
         if (item.Result is { } done) Line("已复核  ·  " + (done.Backup != null ? "已备份并覆盖" : Path.GetFileName(done.Path)), "#007366", 12);
-        var action = new Button { Content = item.Preview == null ? "详情" : "属性" };
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+        if (item.Error != null)
+        {
+            var retry = new Button { Content = "重试" };
+            retry.Classes.Add("flat");
+            ToolTip.SetTip(retry, "重新读取此文件，不会自动写入");
+            retry.Click += async (_, _) => await ReadEntries([item]);
+            actions.Children.Add(retry);
+        }
+        var action = new Button { Content = item.Error != null ? "详情" : "属性" };
         action.Classes.Add("flat");
         action.Click += async (_, _) => await View(item);
-        Grid.SetColumn(action, 2);
-        grid.Children.Add(action);
+        actions.Children.Add(action);
+        Grid.SetColumn(actions, 2);
+        grid.Children.Add(actions);
         var remove = new Button { Content = "×", FontSize = 18, Foreground = Ink("#647C8B") };
         remove.Classes.Add("flat");
         ToolTip.SetTip(remove, "从列表移除");
@@ -214,12 +249,14 @@ public partial class MainWindow : Window
     async Task View(Entry entry)
     {
         var path = entry.Result?.Path ?? entry.Path;
-        var text = entry.Path + "\n\n";
+        var text = entry.Error == null ? "" : entry.Error + "\n\n";
+        if (entry.Error != null && entry.Error.Contains("占用"))
+            text += "请先在 Word 或 WPS 中保存并关闭文档，再点击列表中的「重试」。如仍被占用，请关闭文件预览，或另存一份本地副本后添加。\n\n";
+        text += entry.Path + "\n\n";
         if (entry.Result is { } r)
             text += "已保存并复核\n" + r.Path + "\n" + (r.Backup == null ? "" : "原件备份\n" + r.Backup + "\n") +
                 Describe(r.Fields) + "\n\n";
         if (entry.Preview != null && entry.Result?.Backup == null) text += "原件属性\n" + Describe(entry.Preview.Fields);
-        if (entry.Error != null) text += "\n" + entry.Error;
         if (await Dialog("文件属性", text, "打开文件夹"))
             try { await Launcher.LaunchDirectoryInfoAsync(new DirectoryInfo(Path.GetDirectoryName(path)!)); }
             catch (Exception e) { Status.Text = e.Message; }
@@ -249,7 +286,10 @@ public partial class MainWindow : Window
     }
 
     async void Help(object? sender, RoutedEventArgs args) =>
-        await Dialog("处理范围 · 净签 1.0.0", """
+        await Dialog("处理范围 · 净签 1.0.1", """
+            文件占用
+            允许共享读取时可以从磁盘上的已保存版本生成副本。独占锁定时请保存并关闭文档，再点「重试」。覆盖前请先退出编辑。
+
             Office 文档
             清除作者、最后保存者、公司、管理者、备注和关键词。指定作者时，作者与最后保存者将写入同一姓名。
 

@@ -23,6 +23,12 @@ public sealed record Properties(string Author, string Last = "", string Company 
 public record Preview(string Path, string Digest, Properties Fields);
 public record Result(string Path, string? Backup, Properties Fields);
 
+public sealed class DocumentBusyException(bool replacing, IOException cause) : IOException(
+    replacing ? "原件被占用，无法覆盖。请先关闭文档，或改为另存副本。"
+              : "文件正在被占用。请保存并关闭文档后点「重试」。", cause);
+
+public sealed class DocumentChangedException() : IOException("文件已更新。请点「重试」核对最新属性后再处理。");
+
 public static class Documents
 {
     public static readonly string[] Extensions = [".docx", ".xlsx", ".pptx", ".pdf"];
@@ -38,17 +44,54 @@ public static class Documents
         return XDocument.Load(reader, LoadOptions.PreserveWhitespace);
     }
 
-    static byte[] Read(string path)
+    const FileShare SharedRead = FileShare.ReadWrite | FileShare.Delete;
+    const int MaxBytes = 128 * 1024 * 1024;
+
+    // Some editors hold write access but allow other processes to read. An open
+    // with FileShare.Read alone would deny the editor's existing write access.
+    public static bool IsBusy(IOException ex) => ex is DocumentBusyException ||
+        (ex.HResult & 0xffff) is 32 or 33 ||
+        (!OperatingSystem.IsWindows() && ex.HResult is 11 or 35);
+
+    static FileStream OpenSource(string path, FileShare share)
+    {
+        if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint) && new FileInfo(path).LinkTarget != null)
+            throw new InvalidDataException("请直接选择原始文件。");
+        return File.Open(path, FileMode.Open, FileAccess.Read, share);
+    }
+
+    static (byte[] Data, string Hash) Read(string path, bool replace = false)
     {
         if (!Supports(path)) throw new InvalidDataException("仅支持 DOCX、XLSX、PPTX 和 PDF。");
         if (Path.GetFileName(path).StartsWith("~$")) throw new InvalidDataException("跳过 Office 临时文件。");
-        if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint) && new FileInfo(path).LinkTarget != null)
-            throw new InvalidDataException("请直接选择原始文件。");
-        using var input = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        if (input.Length is <= 0 or > 128 * 1024 * 1024) throw new InvalidDataException("文件为空或超过 128 MB。");
-        var data = new byte[input.Length];
-        input.ReadExactly(data);
-        return data;
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                byte[] bytes;
+                using (var input = OpenSource(path, replace ? FileShare.None : SharedRead))
+                {
+                    var length = input.Length;
+                    if (length is <= 0 or > MaxBytes) throw new InvalidDataException("文件为空或超过 128 MB。");
+                    bytes = new byte[length];
+                    input.ReadExactly(bytes);
+                    if (input.Length != length) throw new DocumentChangedException();
+                }
+                var hash = Digest(bytes);
+                // Reopen by name to catch saves that replace the file while it is being read.
+                if (!replace) Unchanged(path, hash, SharedRead);
+                return (bytes, hash);
+            }
+            catch (IOException ex) when (IsBusy(ex) || ex is EndOfStreamException or DocumentChangedException)
+            {
+                if (attempt >= 3)
+                {
+                    if (IsBusy(ex)) throw new DocumentBusyException(replace, ex);
+                    throw new DocumentChangedException();
+                }
+                Thread.Sleep(70 << attempt);
+            }
+        }
     }
 
     static Properties Transform(string path, byte[] bytes, string? target, Stream? output)
@@ -62,15 +105,15 @@ public static class Documents
     public static Preview Inspect(string file)
     {
         var path = Path.GetFullPath(file);
-        var data = Read(path);
-        return new(path, Digest(data), Transform(path, data, null, null));
+        var (data, hash) = Read(path);
+        return new(path, hash, Transform(path, data, null, null));
     }
 
-    static void Unchanged(string path, string digest)
+    static void Unchanged(string path, string digest, FileShare share)
     {
-        using var source = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        if (Convert.ToHexString(SHA256.HashData(source)) != digest)
-            throw new IOException("原件已更改，请移除后重新添加。");
+        using var source = OpenSource(path, share);
+        if (source.Length is <= 0 or > MaxBytes || Convert.ToHexString(SHA256.HashData(source)) != digest)
+            throw new DocumentChangedException();
     }
 
     // Work in the original directory so the final rename stays on one volume.
@@ -80,8 +123,8 @@ public static class Documents
         if (author.Length > 120 || author.Any(char.IsControl))
             throw new ArgumentException("作者不能包含控制字符或超过 120 个字符。");
         XmlConvert.VerifyXmlChars(author);
-        var data = Read(input.Path);
-        if (Digest(data) != input.Digest) throw new IOException("原件已更改，请移除后重新添加。");
+        var (data, hash) = Read(input.Path, replace);
+        if (hash != input.Digest) throw new DocumentChangedException();
         var dir = Path.GetDirectoryName(input.Path)!;
         var stem = Path.GetFileNameWithoutExtension(input.Path);
         var ext = Path.GetExtension(input.Path);
@@ -102,10 +145,15 @@ public static class Documents
             if (replace)
             {
                 var backup = Path.Combine(dir, $"{stem}_原件备份_{DateTime.Now:yyyyMMdd_HHmmss}_{Guid.NewGuid().ToString("N")[..6]}{ext}");
-                Unchanged(input.Path, input.Digest);
-                File.Replace(temp, input.Path, backup);
+                try
+                {
+                    Unchanged(input.Path, input.Digest, FileShare.None);
+                    File.Replace(temp, input.Path, backup);
+                }
+                catch (IOException ex) when (IsBusy(ex)) { throw new DocumentBusyException(true, ex); }
                 return new(input.Path, backup, after);
             }
+            Unchanged(input.Path, input.Digest, SharedRead);
             for (var i = 1; i <= 999; i++)
             {
                 string suffix = i == 1 ? "" : $" ({i})";
