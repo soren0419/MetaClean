@@ -1,0 +1,11 @@
+**/bin/
+**/obj/
+dist/
+.vs/
+.idea/
+.DS_Store
+*.user
+*.suo
+*.pfx
+*.key
+__pycache__/
