@@ -1,0 +1,47 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="MetaClean.UpdateWindow" Title="软件更新 · 净签" Icon="/icon.png"
+        Background="White" Foreground="#193342" Width="486" SizeToContent="Height"
+        CanResize="False" WindowStartupLocation="CenterOwner" FontSize="14">
+  <Window.Styles>
+    <Style Selector="Button">
+      <Setter Property="CornerRadius" Value="7"/>
+      <Setter Property="Padding" Value="14,9"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Cursor" Value="Hand"/>
+    </Style>
+    <Style Selector="TextBlock.note">
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="Foreground" Value="#526D7D"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+      <Setter Property="LineHeight" Value="21"/>
+      <Setter Property="MaxLines" Value="8"/>
+    </Style>
+  </Window.Styles>
+  <StackPanel Margin="23,20,23,21">
+    <Grid ColumnDefinitions="Auto,*">
+      <Image Source="/icon.png" Width="44" Height="44" VerticalAlignment="Center"/>
+      <StackPanel Grid.Column="1" Margin="12,0,0,0" Spacing="3">
+        <TextBlock Text="软件更新" FontSize="20" FontWeight="SemiBold"/>
+        <TextBlock Classes="note" x:Name="Installed"/>
+      </StackPanel>
+    </Grid>
+    <Border x:Name="Card" CornerRadius="10" Padding="15,13" Margin="0,17,0,12" Background="#F0F7F6">
+      <StackPanel Spacing="6">
+        <TextBlock x:Name="Headline" FontSize="16" FontWeight="SemiBold" Foreground="#00685C" Text="正在检查更新…"/>
+        <TextBlock Classes="note" x:Name="Details" Text="正在连接净签的 GitHub 发布页。"/>
+        <ProgressBar x:Name="Meter" IsIndeterminate="True" Minimum="0" Maximum="100" Height="5"
+                     Background="#DCEBE8" Foreground="#00796F" CornerRadius="3" Margin="0,4"/>
+      </StackPanel>
+    </Border>
+    <CheckBox x:Name="Automatic" Content="启动时自动检查正式版更新" FontSize="14"/>
+    <TextBlock Classes="note" Text="检查时仅访问 GitHub，不上传文档、作者或密码。点击下载后，需手动解压并替换程序。"/>
+    <TextBlock Classes="note" x:Name="Notice" Margin="0,7,0,0" IsVisible="False" Foreground="#A23A20"/>
+    <Grid ColumnDefinitions="Auto,*,Auto,Auto" Margin="0,18,0,0">
+      <Button x:Name="ReleasePage" Content="GitHub 发布页" Padding="0,8" Foreground="#00796F" Background="Transparent" Click="OpenPage"/>
+      <Button Grid.Column="2" x:Name="Dismiss" Content="关闭" IsCancel="True" Background="#EFF2F4" Click="DismissClick"/>
+      <Button Grid.Column="3" x:Name="ActionButton" Margin="9,0,0,0" Content="重新检查" FontWeight="SemiBold"
+              Foreground="White" Background="#00796F" IsEnabled="False" Click="ActionClick"/>
+    </Grid>
+  </StackPanel>
+</Window>

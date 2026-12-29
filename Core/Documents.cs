@@ -6,22 +6,28 @@ namespace MetaClean.Core;
 
 public sealed record Properties(string Author, string Last = "", string Company = "", string Manager = "",
     string Notes = "", string Keywords = "", string Title = "", string Subject = "", string XmpAuthor = "",
-    int Pages = 0, bool HasXmp = false)
+    int Pages = 0, bool HasXmp = false, int? EditMinutes = null)
 {
     public bool Pdf => Pages > 0;
     public string VisibleAuthor => Author.Length == 0 ? XmpAuthor : Author;
-    public void Verify(Properties before, string target)
+    public void Verify(Properties before, string? target, int? minutes)
     {
-        if (Author != target || Last != (Pdf ? "" : target) || Company != "" || Manager != "" ||
-            Notes != "" || Keywords != "" || (HasXmp && XmpAuthor != target) ||
-            before.Pages != Pages || before.Title != Title || before.Subject != Subject ||
-            (before.HasXmp && !HasXmp))
+        bool invalid = target == null
+            ? Author != before.Author || Last != before.Last || Company != before.Company ||
+              Manager != before.Manager || Notes != before.Notes || Keywords != before.Keywords ||
+              (before.HasXmp && XmpAuthor != before.XmpAuthor)
+            : Author != target || Last != (Pdf ? "" : target) || Company != "" || Manager != "" ||
+              Notes != "" || Keywords != "" || (HasXmp && XmpAuthor != target);
+        if (invalid || before.Pages != Pages || before.Title != Title || before.Subject != Subject ||
+            (before.HasXmp && !HasXmp) || EditMinutes != minutes)
             throw new InvalidDataException("复核时发现文档属性或页数不符，未保存。");
     }
 }
 
 public record Preview(string Path, string Digest, Properties Fields);
-public record Result(string Path, string? Backup, Properties Fields);
+public enum SaveMode { Copy, WithBackup, Direct }
+public record Result(string Path, string? Backup, Properties Fields, bool Encrypted = false, bool Hidden = false,
+    SaveMode Mode = SaveMode.Copy, Preview? Updated = null);
 
 public sealed class DocumentBusyException(bool replacing, IOException cause) : IOException(
     replacing ? "原件被占用，无法覆盖。请先关闭文档，或改为另存副本。"
@@ -116,49 +122,129 @@ public static class Documents
             throw new DocumentChangedException();
     }
 
-    // Work in the original directory so the final rename stays on one volume.
-    public static Result Write(Preview input, string author = "", bool replace = false)
+    static void CheckWritable(string path)
     {
-        author = author.Trim();
-        if (author.Length > 120 || author.Any(char.IsControl))
-            throw new ArgumentException("作者不能包含控制字符或超过 120 个字符。");
-        XmlConvert.VerifyXmlChars(author);
+        if (File.GetAttributes(path).HasFlag(FileAttributes.ReadOnly))
+            throw new InvalidDataException("原件为只读文件，无法修改。请取消只读或改为另存副本。");
+    }
+
+    public static Result Write(Preview input, string? author = "", SaveMode mode = SaveMode.Copy,
+        EditTime? editing = null, string? password = null, bool hide = false)
+    {
+        if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
+        bool replace = mode != SaveMode.Copy;
+        author = author?.Trim();
+        if (author != null)
+        {
+            if (author.Length > 120 || author.Any(char.IsControl))
+                throw new ArgumentException("作者不能包含控制字符或超过 120 个字符。");
+            XmlConvert.VerifyXmlChars(author);
+        }
+        if (password != null && FileOptionsPolicy.PasswordError(password) is string error)
+            throw new ArgumentException(error);
+        if (mode == SaveMode.WithBackup && (password != null || hide))
+            throw new ArgumentException("加密或隐藏时请选择另存副本或直接修改原件。");
+        if (hide && !FileOptionsPolicy.CanHide) throw new PlatformNotSupportedException();
+        bool changeTime = !input.Fields.Pdf && editing != null;
+        var minutes = changeTime ? editing!.Select() : input.Fields.EditMinutes;
+        if (author == null && !changeTime && password == null && !hide)
+            throw new InvalidDataException("未选择适合该文件的处理方式。");
+        if (replace) CheckWritable(input.Path);
         var (data, hash) = Read(input.Path, replace);
         if (hash != input.Digest) throw new DocumentChangedException();
+        if (mode == SaveMode.Direct && hide && author == null && !changeTime && password == null)
+        {
+            Unchanged(input.Path, input.Digest, FileShare.None);
+            FileOptionsPolicy.SetHidden(input.Path, true);
+            return new(input.Path, null, input.Fields, Hidden: true, Mode: mode, Updated: input);
+        }
         var dir = Path.GetDirectoryName(input.Path)!;
         var stem = Path.GetFileNameWithoutExtension(input.Path);
         var ext = Path.GetExtension(input.Path);
-        var temp = Path.Combine(dir, $".metaclean-{Guid.NewGuid():N}{ext}");
+        // Work in the original directory so the final rename stays on one volume.
+        var temp = Path.Combine(dir, $"metaclean-{Guid.NewGuid():N}.tmp");
         var created = false;
         try
         {
-            var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.ReadWrite };
+            var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.ReadWrite, Share = FileShare.None };
             if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            Properties after;
+            Preview? updated = null;
             using (var stream = new FileStream(temp, options))
             {
                 created = true;
-                Transform(input.Path, data, author, stream);
-                stream.Flush(true);
+                if (input.Fields.Pdf)
+                {
+                    if (author == null && password == null) stream.Write(data);
+                    else Pdf.Process(data, author, stream, password);
+                    stream.Flush(true);
+                    if (stream.Length > MaxBytes * 2L) throw new InvalidDataException("输出文件过大。");
+                    stream.Position = 0;
+                    var bytes = new byte[stream.Length];
+                    stream.ReadExactly(bytes);
+                    after = Pdf.Process(bytes, null, null, password);
+                }
+                else
+                {
+                    byte[] package = data;
+                    if (author != null || changeTime)
+                    {
+                        using var processed = new MemoryStream();
+                        Office.Process(ext, data, author, processed, changeTime, minutes);
+                        if (processed.Length > MaxBytes * 2L) throw new InvalidDataException("输出文件过大。");
+                        package = processed.ToArray();
+                    }
+                    if (password != null)
+                    {
+                        var writer = new ExcelEncryptor.Encrypt(ExcelEncryptor.AesKeySize.Aes256,
+                            ExcelEncryptor.HashAlgorithmType.Sha512);
+                        writer.EncryptToStream(package, stream, password);
+                        stream.Flush(true);
+                        var check = ExcelEncryptor.Encrypt.VerifyOutput(stream, password);
+                        if (!check.AsSpan().SequenceEqual(package))
+                            throw new InvalidDataException("加密文件复核失败，未保存。");
+                        after = Office.Process(ext, check, null, null);
+                    }
+                    else
+                    {
+                        stream.Write(package);
+                        stream.Flush(true);
+                        stream.Position = 0;
+                        stream.ReadExactly(package);
+                        after = Office.Process(ext, package, null, null);
+                    }
+                }
+                after.Verify(input.Fields, author, minutes);
+                if (replace && password == null)
+                {
+                    stream.Position = 0;
+                    updated = new(input.Path, Convert.ToHexString(SHA256.HashData(stream)), after);
+                }
             }
-            var after = Inspect(temp).Fields;
-            after.Verify(input.Fields, author);
             if (replace)
             {
-                var backup = Path.Combine(dir, $"{stem}_原件备份_{DateTime.Now:yyyyMMdd_HHmmss}_{Guid.NewGuid().ToString("N")[..6]}{ext}");
+                string? backup = mode == SaveMode.WithBackup ? Path.Combine(dir, $"{stem}_原件备份_{DateTime.Now:yyyyMMdd_HHmmss}_{Guid.NewGuid().ToString("N")[..6]}{ext}") : null;
                 try
                 {
+                    if (hide || (FileOptionsPolicy.CanHide && FileOptionsPolicy.IsHidden(input.Path)))
+                        FileOptionsPolicy.SetHidden(temp, true);
+                    CheckWritable(input.Path);
                     Unchanged(input.Path, input.Digest, FileShare.None);
+                    // A null backup is intentional in Direct mode. Never pre-delete the input.
                     File.Replace(temp, input.Path, backup);
+                    created = false;
                 }
                 catch (IOException ex) when (IsBusy(ex)) { throw new DocumentBusyException(true, ex); }
-                return new(input.Path, backup, after);
+                return new(input.Path, backup, after, password != null, hide, mode, updated);
             }
             Unchanged(input.Path, input.Digest, SharedRead);
+            if (hide) FileOptionsPolicy.SetHidden(temp, true);
+            string label = password == null ? "_净签" : "_净签_已加密";
             for (var i = 1; i <= 999; i++)
             {
                 string suffix = i == 1 ? "" : $" ({i})";
-                var dest = Path.Combine(dir, $"{stem}_净签{suffix}{ext}");
-                try { File.Move(temp, dest, false); return new(dest, null, after); }
+                var dest = Path.Combine(dir, $"{stem}{label}{suffix}{ext}");
+                try { File.Move(temp, dest, false); created = false; return new(dest, null, after, password != null, hide); }
                 catch (IOException) when (File.Exists(dest)) { }
             }
             throw new IOException("同名副本过多，请先整理文件夹。");

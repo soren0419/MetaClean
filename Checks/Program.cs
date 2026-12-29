@@ -66,7 +66,7 @@ try
         Assert(opened == initial && snapshot.Fields.Author == target, "read and copy during shared editing");
         try
         {
-            Documents.Write(opened, replace: true);
+            Documents.Write(opened, mode: SaveMode.WithBackup);
             throw new Exception("Overwrote an open document");
         }
         catch (DocumentBusyException e) { Assert(e.Message.Contains("无法覆盖"), "preserve open original"); }
@@ -110,10 +110,10 @@ try
             input == Documents.Inspect(p), "clear + set + collision + original " + Path.GetExtension(p));
     }
     var extra = Documents.Inspect(Fixture(".docx", true));
-    var replaced = Documents.Write(extra, target, true);
+    var replaced = Documents.Write(extra, target, SaveMode.WithBackup);
     Assert(replaced.Path == extra.Path && replaced.Fields.Last == target &&
         Documents.Inspect(replaced.Backup!).Digest == extra.Digest, "missing properties + backup");
-    Rejected(() => Documents.Write(extra, "", true), "changed original");
+    Rejected(() => Documents.Write(extra, "", SaveMode.WithBackup), "changed original");
     Rejected(() => Documents.Inspect(Fixture(".docx", signed:true)), "signed Office");
     var bad = Path.Combine(dir,"broken.docx");
     File.WriteAllText(bad, "Invalid");
@@ -133,7 +133,9 @@ try
     var cleared = Documents.Write(Documents.Inspect(first.Path));
     Assert(first.Fields.XmpAuthor == target && cleared.Fields.Author == "" && cleared.Fields.XmpAuthor == "" &&
         !Encoding.Latin1.GetString(File.ReadAllBytes(first.Path)).Contains("Old"), "PDF round-trip + XMP");
-    Assert(!Directory.EnumerateFiles(dir, ".metaclean-*").Any(), "no temporary files");
+    ProtectionChecks.Check(dir, docs, pdf);
+    DirectChecks.Run(dir, docs.Append(pdf));
+    Assert(!Directory.EnumerateFiles(dir, "*metaclean-*", SearchOption.AllDirectories).Any(), "no temporary files");
 
     if (args.Length > 0)
     {
@@ -145,6 +147,12 @@ try
             Console.WriteLine("External fixture: " + sample.Fields);
             Documents.Write(sample);
             Documents.Write(sample, target);
+            if (args.Contains("--protect-fixtures"))
+            {
+                Documents.Write(sample, null, password: ProtectionChecks.ExamplePassword);
+                Documents.Write(sample, target, editing: new(150,450), password: ProtectionChecks.ExamplePassword);
+                Documents.Write(sample, "", editing: EditTime.Clear, password: ProtectionChecks.ExamplePassword);
+            }
         }
         docs = samples;
     }
@@ -199,5 +207,86 @@ try
     again.FindControl<CheckBox>("Remember")!.IsChecked = false;
     Assert(!File.Exists(prefs), "forget author");
     window.Close();
+    var securedWindow = new MainWindow(prefs);
+    securedWindow.Show();
+    Wait(securedWindow.AddFiles([Path.Combine(dir, "新文档.docx")]));
+    var button = securedWindow.FindControl<Button>("RunButton")!;
+    var keep = securedWindow.FindControl<RadioButton>("Keep")!;
+    var protect = securedWindow.FindControl<CheckBox>("Protect")!;
+    var duration = securedWindow.FindControl<ComboBox>("Duration")!;
+    var replaceControl = securedWindow.FindControl<RadioButton>("Replace")!;
+    var hide = securedWindow.FindControl<CheckBox>("HideCopy")!;
+    keep.IsChecked = true;
+    Dispatcher.UIThread.RunJobs();
+    Assert(!button.IsEnabled, "prevent empty operation");
+    duration.SelectedIndex = 3;
+    securedWindow.FindControl<TextBox>("Lower")!.Text = "200";
+    var upper = securedWindow.FindControl<TextBox>("Upper")!;
+    upper.Text = "75";
+    Dispatcher.UIThread.RunJobs();
+    Assert(!button.IsEnabled, "reject inverted interval");
+    upper.Text = "300";
+    Dispatcher.UIThread.RunJobs();
+    Assert(button.IsEnabled, "enable valid interval");
+    replaceControl.IsChecked = true;
+    hide.IsChecked = true;
+    Assert(!replaceControl.IsEnabled && securedWindow.FindControl<RadioButton>("Copy")!.IsChecked == true,
+        "hidden copy overrides replace");
+    hide.IsChecked = false;
+    replaceControl.IsChecked = true;
+    securedWindow.FindControl<Button>("EncryptOnly")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Dispatcher.UIThread.RunJobs();
+    Assert(keep.IsChecked == true && protect.IsChecked == true && !replaceControl.IsEnabled &&
+        duration.SelectedIndex == 0 && button.IsEnabled, "encrypt-only preset");
+    var cancelled = securedWindow.RunBatch();
+    Dispatcher.UIThread.RunJobs();
+    var prompt = securedWindow.OwnedWindows.OfType<PasswordDialog>().Single();
+    prompt.Close(null);
+    Wait(cancelled);
+    Assert(!Directory.EnumerateFiles(dir,"新文档_净签_已加密*").Any(),"cancel leaves no output");
+    var task = securedWindow.RunBatch();
+    Dispatcher.UIThread.RunJobs();
+    prompt = securedWindow.OwnedWindows.OfType<PasswordDialog>().Single();
+    prompt.First.Text = ProtectionChecks.ExamplePassword;
+    prompt.Second.Text = "does not match";
+    Dispatcher.UIThread.RunJobs();
+    Assert(!prompt.Save.IsEnabled && prompt.First.PasswordChar != '\0' && !prompt.First.RevealPassword, "mask passwords and reject mismatch");
+    prompt.Second.Text = prompt.First.Text;
+    Dispatcher.UIThread.RunJobs();
+    Assert(prompt.Save.IsEnabled, "password confirmation");
+    if (args.Length >= 2)
+    {
+        using var frame = prompt.CaptureRenderedFrame()!;
+        frame.Save(Path.Combine(args[1],"password.png"));
+    }
+    prompt.Save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Wait(task);
+    Assert(string.IsNullOrEmpty(prompt.First.Text) && string.IsNullOrEmpty(prompt.Second.Text) &&
+        Directory.EnumerateFiles(dir,"新文档_净签_已加密*").Count()==1 && !File.Exists(prefs) &&
+        securedWindow.FindControl<TextBlock>("Status")!.Text!.StartsWith("已加密并复核 1 个"),"UI encrypt and clear passwords");
+    if (args.Length >= 2)
+    {
+        hide.IsVisible = true; // Preview both desktop-only options on a headless test runner.
+        Dispatcher.UIThread.RunJobs();
+        using var frame = securedWindow.CaptureRenderedFrame()!;
+        frame.Save(Path.Combine(args[1],"secured.png"));
+        duration.SelectedIndex = 3;
+        Dispatcher.UIThread.RunJobs();
+        using var range = securedWindow.CaptureRenderedFrame()!;
+        range.Save(Path.Combine(args[1],"range.png"));
+    }
+    securedWindow.Close();
+    void Shot(Window view, string name)
+    {
+        Dispatcher.UIThread.RunJobs();
+        if (args.Length < 2) return;
+        using var prior = view.CaptureRenderedFrame()!;
+        Dispatcher.UIThread.RunJobs();
+        using var image = view.CaptureRenderedFrame()!;
+        image.Save(Path.Combine(args[1],name + ".png"));
+    }
+    DesktopChecks.Run(dir, sourceDoc, pdf, prefs, Wait, Shot);
+    Wait(UpdateChecks.Run(dir, Shot));
+
 }
 finally { Directory.Delete(dir,true); }
