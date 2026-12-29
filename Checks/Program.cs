@@ -153,11 +153,14 @@ try
     var prefs = Path.Combine(dir, "remember.txt");
     var window = new MainWindow(prefs);
     window.Show();
-    void Capture(string name)
+    void Capture(string name) => CaptureView(window, name);
+    void CaptureView(Window view, string name)
     {
         Dispatcher.UIThread.RunJobs();
         if (args.Length < 2) return;
-        using var image = window.CaptureRenderedFrame() ?? throw new Exception("No frame");
+        using var previous = view.CaptureRenderedFrame();
+        Dispatcher.UIThread.RunJobs();
+        using var image = view.CaptureRenderedFrame() ?? throw new Exception("No frame");
         image.Save(Path.Combine(args[1], name + ".png"));
     }
     Capture("empty");
@@ -199,5 +202,11 @@ try
     again.FindControl<CheckBox>("Remember")!.IsChecked = false;
     Assert(!File.Exists(prefs), "forget author");
     window.Close();
+
+    // The release check injects the pinned v1.0.1 assemblies, which predate the updater.
+    if (typeof(MainWindow).Assembly.GetName().Version == new Version(1, 0, 1, 0))
+        Console.WriteLine("SKIP update checks for the archived v1.0.1 app");
+    else
+        Wait(UpdateChecks.Run(dir, CaptureView));
 }
 finally { Directory.Delete(dir,true); }

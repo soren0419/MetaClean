@@ -28,10 +28,14 @@ public partial class MainWindow : Window
     public MainWindow() : this(Path.Combine(Environment.GetFolderPath(
         Environment.SpecialFolder.LocalApplicationData), "MetaClean", "author.txt")) { }
 
-    public MainWindow(string preferencesPath)
+    public MainWindow(string preferencesPath) : this(preferencesPath, new UpdateService()) { }
+
+    internal MainWindow(string preferencesPath, UpdateService service)
     {
         preferences = preferencesPath;
         InitializeComponent();
+        VersionLabel.Text = $"MetaClean   {UpdateService.Current}";
+        SetUpUpdates(service);
         try
         {
             if (File.Exists(preferences))
@@ -115,6 +119,7 @@ public partial class MainWindow : Window
     {
         working = value;
         Workspace.IsEnabled = !value;
+        UpdateButton.IsEnabled = !value;
         Refresh();
     }
 
@@ -286,7 +291,7 @@ public partial class MainWindow : Window
     }
 
     async void Help(object? sender, RoutedEventArgs args) =>
-        await Dialog("处理范围 · 净签 1.0.1", """
+        await Dialog($"处理范围 · 净签 {UpdateService.Current}", """
             文件占用
             允许共享读取时可以从磁盘上的已保存版本生成副本。独占锁定时请保存并关闭文档，再点「重试」。覆盖前请先退出编辑。
 

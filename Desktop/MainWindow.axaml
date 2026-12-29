@@ -45,7 +45,7 @@
     </Style>
   </Window.Styles>
   <Grid Margin="24,18,24,10" RowDefinitions="Auto,*,Auto">
-    <Grid ColumnDefinitions="Auto,*,Auto,Auto" Margin="0,0,0,16">
+    <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" Margin="0,0,0,16">
       <Image Source="/icon.png" Width="46" Height="46"/>
       <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center" Margin="11,0">
         <TextBlock Text="净签" FontSize="25" FontWeight="Bold" VerticalAlignment="Center"/>
@@ -54,10 +54,11 @@
       <Border Grid.Column="2" CornerRadius="15" Background="#E0F3EC" Padding="12,6" VerticalAlignment="Center">
         <StackPanel Orientation="Horizontal" Spacing="7">
           <Ellipse Fill="#00836A" Width="7" Height="7"/>
-          <TextBlock Text="离线处理" FontSize="13" Foreground="#00715E"/>
+          <TextBlock Text="文档本地处理" FontSize="13" Foreground="#00715E"/>
         </StackPanel>
       </Border>
-      <Button Grid.Column="3" Classes="flat" Content="处理范围" Margin="10,0,0,0" Click="Help"/>
+      <Button Grid.Column="3" x:Name="UpdateButton" Classes="flat" Content="检查更新" Margin="12,0,0,0" Click="UpdatesClick" ToolTip.Tip="连接 GitHub 检查正式版，不上传文档"/>
+      <Button Grid.Column="4" Classes="flat" Content="处理范围" Margin="3,0,0,0" Click="Help"/>
     </Grid>
     <Grid Grid.Row="1" ColumnDefinitions="*,16,288" x:Name="Workspace">
       <Border Classes="card" x:Name="DropZone" DragDrop.AllowDrop="True" Padding="18">
@@ -114,7 +115,7 @@
     </Grid>
     <Grid Grid.Row="2" ColumnDefinitions="*,Auto" Margin="3,12,3,0">
       <TextBlock x:Name="Status" Classes="muted" Text="准备就绪" TextTrimming="CharacterEllipsis" MaxLines="2"/>
-      <TextBlock Grid.Column="1" Classes="muted" Text="MetaClean   1.0.1" Margin="8,0,0,0"/>
+      <TextBlock Grid.Column="1" Classes="muted" x:Name="VersionLabel" Margin="8,0,0,0"/>
     </Grid>
   </Grid>
 </Window>

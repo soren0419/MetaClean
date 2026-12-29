@@ -1,8 +1,12 @@
 """Package a self-contained desktop build. Run with Python 3.10+ and .NET 10 SDK."""
 from pathlib import Path
+import xml.etree.ElementTree as ET
 import os, sys, shutil, struct, plistlib, subprocess, zipfile, tempfile, argparse
 
 root = Path(__file__).resolve().parents[1]
+version = ET.parse(root / 'Desktop/MetaClean.csproj').findtext('PropertyGroup/Version')
+if not version:
+    raise ValueError('Missing desktop version')
 out = root / 'dist'
 out.mkdir(exist_ok=True)
 parser = argparse.ArgumentParser()
@@ -49,7 +53,7 @@ with tempfile.TemporaryDirectory(dir=out) as temp:
     if rid.startswith("osx"):
         plist = dict(CFBundleName='MetaClean', CFBundleDisplayName='净签', CFBundleExecutable='MetaClean',
             CFBundlePackageType='APPL', CFBundleIconFile='AppIcon.icns', CFBundleIdentifier='app.metaclean.desktop',
-            CFBundleShortVersionString='1.0.1', CFBundleVersion='2', CFBundleInfoDictionaryVersion='6.0',
+            CFBundleShortVersionString=version, CFBundleVersion='3', CFBundleInfoDictionaryVersion='6.0',
             LSMinimumSystemVersion='14.0', NSHighResolutionCapable=True,
             NSPrincipalClass='NSApplication', NSHumanReadableCopyright='MetaClean')
         (base/'Info.plist').write_bytes(plistlib.dumps(plist))
@@ -72,7 +76,7 @@ with tempfile.TemporaryDirectory(dir=out) as temp:
         assert (dest/'MetaClean.exe').exists()
         notices(stage)
     label = {"win-x64":"Windows-x64","osx-arm64":"macOS-AppleSilicon","osx-x64":"macOS-Intel"}[rid]
-    target = out / f'MetaClean-1.0.1-{label}.zip'
+    target = out / f'MetaClean-{version}-{label}.zip'
     with zipfile.ZipFile(target,'w',zipfile.ZIP_DEFLATED,compresslevel=6) as z:
         for p in sorted(stage.rglob('*')):
             if p.is_file():

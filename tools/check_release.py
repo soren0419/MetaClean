@@ -127,7 +127,10 @@ def main():
                     proc.wait(timeout=10)
         else:
             print('Linux: managed assemblies only, no native macOS launch.', flush=True)
-        run('dotnet', 'build', 'Checks', '--configuration', 'Release')
+        # The checks reference the app at build time. Match the pinned assembly
+        # version before loading the binaries from the archived release.
+        run('dotnet', 'build', 'Checks', '--configuration', 'Release', '-m:1',
+            f'-p:ArchivedDesktopVersion={VERSION}')
         tests = temp / 'tests'
         shutil.copytree(ROOT / 'Checks/bin/Release/net10.0', tests)
         load_release_code(binary, tests)
