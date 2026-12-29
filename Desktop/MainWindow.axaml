@@ -1,7 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="MetaClean.MainWindow"
         Title="净签 · MetaClean" Icon="/icon.png" Background="#F3F6F9" Foreground="#193342"
-        Width="936" Height="676" MinWidth="812" MinHeight="612" WindowStartupLocation="CenterScreen"
+        Width="990" Height="738" MinWidth="864" MinHeight="608" WindowStartupLocation="CenterScreen"
         FontSize="14">
   <Window.Styles>
     <Style Selector="Button">
@@ -49,7 +49,7 @@
       <Image Source="/icon.png" Width="46" Height="46"/>
       <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center" Margin="11,0">
         <TextBlock Text="净签" FontSize="25" FontWeight="Bold" VerticalAlignment="Center"/>
-        <TextBlock Text="文档属性工具" Foreground="#587181" FontSize="15" VerticalAlignment="Center"/>
+        <TextBlock Text="文档属性与加密" Foreground="#587181" FontSize="15" VerticalAlignment="Center"/>
       </StackPanel>
       <Border Grid.Column="2" CornerRadius="15" Background="#E0F3EC" Padding="12,6" VerticalAlignment="Center">
         <StackPanel Orientation="Horizontal" Spacing="7">
@@ -60,7 +60,7 @@
       <Button Grid.Column="3" x:Name="UpdateButton" Classes="flat" Content="检查更新" Margin="12,0,0,0" Click="UpdatesClick" ToolTip.Tip="连接 GitHub 检查正式版，不上传文档"/>
       <Button Grid.Column="4" Classes="flat" Content="处理范围" Margin="3,0,0,0" Click="Help"/>
     </Grid>
-    <Grid Grid.Row="1" ColumnDefinitions="*,16,288" x:Name="Workspace">
+    <Grid Grid.Row="1" ColumnDefinitions="*,16,316" x:Name="Workspace">
       <Border Classes="card" x:Name="DropZone" DragDrop.AllowDrop="True" Padding="18">
         <Grid RowDefinitions="Auto,*,Auto">
           <Grid ColumnDefinitions="*,Auto,Auto" Margin="0,0,0,15">
@@ -91,24 +91,56 @@
           <TextBlock Grid.Row="2" Classes="muted" Margin="0,14,0,0" Text="DOCX    XLSX    PPTX    PDF     ·     单个文件最大 128 MB"/>
         </Grid>
       </Border>
-      <Border Grid.Column="2" Classes="card" Padding="20,22,20,18">
-        <Grid RowDefinitions="*,Auto">
+      <Border Grid.Column="2" Classes="card" Padding="19,17,16,17">
+        <Grid RowDefinitions="*,Auto,Auto">
           <ScrollViewer HorizontalScrollBarVisibility="Disabled">
-            <StackPanel>
-              <TextBlock Classes="head" Text="处理方式" Margin="0,0,0,12"/>
-              <RadioButton GroupName="Action" x:Name="Clean" IsChecked="True" Content="清除个人属性"/>
-              <TextBlock Classes="muted" Margin="30,1,0,8" Text="清除作者、最后保存者、公司等信息"/>
+            <StackPanel Margin="0,0,6,0">
+              <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,6">
+                <TextBlock Classes="head" Text="个人属性" VerticalAlignment="Center"/>
+                <Button x:Name="EncryptOnly" Grid.Column="1" Classes="flat" Content="仅加密" Background="#E6F5F1" Padding="10,5" Click="EncryptOnlyClick" ToolTip.Tip="保留作者与编辑时长，仅添加打开密码"/>
+              </Grid>
+              <RadioButton GroupName="Action" x:Name="Clean" IsChecked="True" Content="清除个人属性" ToolTip.Tip="清除作者、最后保存者、公司等"/>
+              <RadioButton GroupName="Action" x:Name="Keep" Content="保留个人属性"/>
               <RadioButton GroupName="Action" x:Name="Custom" Content="指定作者"/>
-              <TextBox x:Name="Author" IsEnabled="{Binding #Custom.IsChecked}" MaxLength="120" Watermark="输入作者姓名" Margin="0,6,0,4" CornerRadius="7" MinHeight="38"/>
-              <CheckBox x:Name="Remember" IsEnabled="{Binding #Custom.IsChecked}" FontSize="13" Content="在此设备记住作者"/>
-              <Border Height="1" Background="#E4EBF0" Margin="0,15"/>
-              <TextBlock Classes="head" Text="保存位置" Margin="0,0,0,10"/>
-              <RadioButton GroupName="Save" x:Name="Copy" IsChecked="True" Content="在原文件夹另存副本"/>
-              <RadioButton GroupName="Save" x:Name="Replace" Content="覆盖原件并备份"/>
-              <TextBlock Classes="muted" x:Name="SaveNote" Margin="0,7,0,6" Text="副本名加上「_净签」，重名自动编号。"/>
+              <StackPanel IsVisible="{Binding #Custom.IsChecked}">
+                <TextBox x:Name="Author" MaxLength="120" Watermark="输入作者姓名" Margin="0,3,0,0" CornerRadius="7" MinHeight="34"/>
+                <CheckBox x:Name="Remember" FontSize="13" Content="在此设备记住作者"/>
+              </StackPanel>
+              <Border Height="1" Background="#E4EBF0" Margin="0,10,0,13"/>
+              <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,9">
+                <TextBlock Classes="head" Text="总编辑时长"/>
+                <TextBlock Grid.Column="1" Classes="muted" Text="仅 Office" VerticalAlignment="Center"/>
+              </Grid>
+              <ComboBox x:Name="Duration" SelectedIndex="0" HorizontalAlignment="Stretch" CornerRadius="7" MinHeight="36">
+                <ComboBoxItem Content="保留原时长"/>
+                <ComboBoxItem Content="清空时长"/>
+                <ComboBoxItem Content="指定时长"/>
+                <ComboBoxItem Content="在范围内随机生成"/>
+              </ComboBox>
+              <Grid x:Name="Times" ColumnDefinitions="*,Auto,*,Auto" Margin="0,8,0,2" IsVisible="False">
+                <TextBox x:Name="Lower" CornerRadius="6" Text="120" Watermark="分钟" MaxLength="7" ToolTip.Tip="指定分钟数或最小分钟数"/>
+                <TextBlock x:Name="Through" Grid.Column="1" Margin="7,0" VerticalAlignment="Center" Text="至"/>
+                <TextBox x:Name="Upper" Grid.Column="2" CornerRadius="6" Text="480" Watermark="上限" MaxLength="7" ToolTip.Tip="最大分钟数"/>
+                <TextBlock Grid.Column="3" Margin="8,0,0,0" Text="分钟" Classes="muted" VerticalAlignment="Center"/>
+              </Grid>
+              <TextBlock x:Name="TimeHint" Classes="muted" IsVisible="False" Margin="0,4,0,0"/>
+              <Border Height="1" Background="#E4EBF0" Margin="0,14,0,12"/>
+              <TextBlock Classes="head" Text="文件保护" Margin="0,0,0,5"/>
+              <CheckBox x:Name="Protect" Content="设置打开密码"/>
+              <CheckBox x:Name="HideCopy" Content="隐藏生成的副本" ToolTip.Tip="在文件夹里默认不可见，可点「取消隐藏」恢复。隐藏不会限制访问。"/>
             </StackPanel>
           </ScrollViewer>
-          <Button Grid.Row="1" x:Name="RunButton" Classes="primary" HorizontalAlignment="Stretch" Height="46" Margin="0,12,0,0"
+          <StackPanel Grid.Row="1" Margin="0,0,4,0">
+            <Border Height="1" Background="#E4EBF0" Margin="0,8,0,10"/>
+            <TextBlock Classes="head" Text="保存方式" Margin="0,0,0,5"/>
+            <Grid ColumnDefinitions="*,Auto">
+              <RadioButton GroupName="Save" x:Name="Copy" IsChecked="True" Content="另存副本"/>
+              <RadioButton Grid.Column="1" GroupName="Save" x:Name="Replace" Content="备份后覆盖" Margin="0,0,7,0" ToolTip.Tip="保留原始文档。加密或隐藏时此选项不可用。"/>
+            </Grid>
+            <RadioButton GroupName="Save" x:Name="Direct" Content="直接修改原件（不备份）"/>
+            <TextBlock Classes="muted" x:Name="SaveNote" Margin="0,4,0,2"/>
+          </StackPanel>
+          <Button Grid.Row="2" x:Name="RunButton" Classes="primary" HorizontalAlignment="Stretch" Height="46" Margin="0,12,4,0"
                   IsEnabled="False" Content="生成副本" Click="RunClick"/>
         </Grid>
       </Border>

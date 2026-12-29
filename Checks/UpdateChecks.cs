@@ -6,15 +6,10 @@ using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using MetaClean;
+using static DirectChecks;
 
 internal static class UpdateChecks
 {
-    static void Check(bool ok, string label)
-    {
-        if (!ok) throw new Exception("Failed: " + label);
-        Console.WriteLine("PASS " + label);
-    }
-
     static async Task Reject<T>(Func<Task> operation) where T : Exception
     {
         try { await operation(); } catch (T) { return; }
@@ -86,15 +81,23 @@ internal static class UpdateChecks
     {
         var dir = Directory.CreateDirectory(Path.Combine(root, "更新包")).FullName;
         var mock = new TestResponse();
-        var service = new UpdateService(mock, "Windows-x64", "1.0.2");
+        var service = new UpdateService(mock, "Windows-x64", UpdateService.Current);
         var token = CancellationToken.None;
-        UpdateService.Release Parse(string json, string current = "1.0.2", string arch = "Windows-x64")
+        UpdateService.Release Parse(string json, string current = "1.1.0-beta.2", string arch = "Windows-x64")
         {
             using var obj = JsonDocument.Parse(json);
             return UpdateService.Parse(obj.RootElement, arch, current);
         }
+        var stable = new TestResponse { Version = "1.1.0" };
+        foreach (var platform in new[] { "Windows-x64", "macOS-Intel", "macOS-AppleSilicon" })
+        {
+            var upgrade = Parse(stable.Feed(platform), "1.1.0-beta.2", platform);
+            Check(upgrade.Newer && upgrade.Package?.Name == $"MetaClean-1.1.0-{platform}.zip" &&
+                !Parse(stable.Feed(platform), UpdateService.Current, platform).Newer,
+                "upgrade Beta 2 to stable once on " + platform);
+        }
         Check(!Parse(mock.Feed(),"1.2.0").Newer && !Parse(mock.Feed(),"1.10.0").Newer &&
-            Parse(mock.Feed(),"1.2.0-rc.1").Newer && Parse(mock.Feed(),"1.1.12").Newer, "numeric stable version comparison, beta promotion, no downgrade");
+            Parse(mock.Feed(),"1.2.0-beta.2").Newer && Parse(mock.Feed(),"1.1.12").Newer, "numeric stable version comparison, beta promotion, no downgrade");
         foreach (var arch in new[]{"Windows-x64","macOS-AppleSilicon","macOS-Intel"})
             Check(Parse(mock.Feed(arch),arch:arch).Package!.Name.EndsWith(arch+".zip"), "match release for " + arch);
         Check(Parse(mock.Feed(),arch:"macOS-Intel").Package == null &&

@@ -44,12 +44,17 @@ internal static class Pdf
         return Encoding.UTF8.GetBytes(xmp.ToString(SaveOptions.DisableFormatting));
     }
 
-    public static Properties Process(byte[] bytes, string? author, Stream? output)
+    public static Properties Process(byte[] bytes, string? author, Stream? output, string? password = null)
     {
         if (bytes.AsSpan().IndexOf("%PDF-"u8) is < 0 or > 1024)
             throw new InvalidDataException("未识别出 PDF 文件。");
-        using var doc = PdfReader.Open(new MemoryStream(bytes), PdfDocumentOpenMode.Modify);
-        if (doc.SecuritySettings.IsEncrypted || bytes.AsSpan().IndexOf("/Encrypt "u8) >= 0)
+        bool checking = password != null && output == null;
+        using var doc = checking
+            ? PdfReader.Open(new MemoryStream(bytes), password, PdfDocumentOpenMode.Import)
+            : PdfReader.Open(new MemoryStream(bytes), PdfDocumentOpenMode.Modify);
+        bool encrypted = doc.SecuritySettings.IsEncrypted || bytes.AsSpan().IndexOf("/Encrypt "u8) >= 0;
+        if (checking && !encrypted) throw new InvalidDataException("PDF 加密复核失败。");
+        if (encrypted && !checking)
             throw new InvalidDataException("已跳过加密 PDF。");
         var catalog = doc.Internals.Catalog;
         if (catalog.Elements.ContainsKey("/Perms") || doc.Internals.GetAllObjects().OfType<PdfDictionary>()
@@ -67,60 +72,62 @@ internal static class Pdf
         var info = doc.Info;
         var props = new Properties(info.Author, Keywords: info.Keywords.Length > 0 ? info.Keywords : Values(xml, Tags),
             Title: info.Title, Subject: info.Subject, XmpAuthor: Values(xml, Authors), Pages: doc.PageCount, HasXmp: xml != null);
-        if (author == null || output == null) return props;
+        if (output == null) return props;
 
-        var xmp = ChangeXmp(xml, author);
-        info.Elements.Remove("/Author");
-        info.Elements.Remove("/Keywords");
-        if (author.Length != 0) info.Author = author;
-        // Disconnect before PDFsharp compacts objects so no obsolete author packet is left in the file.
+        var xmp = author == null && xml != null
+            ? Encoding.UTF8.GetBytes(xml.ToString(SaveOptions.DisableFormatting))
+            : ChangeXmp(xml, author ?? info.Author);
+        if (author != null)
+        {
+            info.Elements.Remove("/Author");
+            info.Elements.Remove("/Keywords");
+            if (author.Length != 0) info.Author = author;
+        }
         catalog.Elements.Remove("/Metadata");
-        using var generated = new MemoryStream();
-        // Keep the original page transparency groups; the writer otherwise adds RGB groups.
         doc.Options.ColorMode = PdfColorMode.Undefined;
+        if (password != null)
+        {
+            doc.SecurityHandler.SetEncryptionToV5(encryptMetadata: true);
+            doc.SecuritySettings.UserPassword = password;
+            doc.SecuritySettings.OwnerPassword = password;
+        }
+        using var generated = new PreparedPdfStream(() =>
+        {
+            var entry = catalog.Elements.GetDictionary("/Metadata")?.Stream ??
+                throw new InvalidDataException("无法保存 PDF 的 XMP 属性。");
+            entry.Value = xmp;
+        });
         doc.Save(generated, false);
-        WriteWithXmp(generated.GetBuffer().AsSpan(0, (int)generated.Length), xmp, output);
+        if (!generated.Prepared) throw new InvalidDataException("无法复核 PDF 元数据。");
+        generated.WriteTo(output);
         return props;
     }
 
-    // PDFsharp 6.2.4 always regenerates the last object and would discard unrelated XMP fields.
-    // Operate solely on our own writer's compact output, never on the input PDF's xref structure.
-    // Replacing that last stream leaves every object offset unchanged. Only startxref moves.
-    static void WriteWithXmp(ReadOnlySpan<byte> data, byte[] xmp, Stream dest)
+    // PDFsharp 6.2.4 regenerates XMP during PrepareForSave. Restore it when the
+    // header is written, before PDFsharp serializes and encrypts any objects.
+    sealed class PreparedPdfStream(Action prepare) : MemoryStream
     {
-        static void Require(bool ok)
+        internal bool Prepared { get; private set; }
+        void Prepare()
         {
-            if (!ok) throw new InvalidDataException("无法安全写回 XMP，未保存。");
+            if (Prepared) return;
+            Prepared = true;
+            prepare();
         }
-        int marker = data.LastIndexOf("\nstartxref\n"u8) + 11;
-        Require(marker > 10);
-        int end = data[marker..].IndexOf((byte)'\n');
-        Require(end > 0);
-        int offset = int.Parse(data.Slice(marker, end));
-        Require(offset < marker && data[offset..].StartsWith("xref\n0 "u8));
-        var table = data[(offset + 7)..];
-        int nl = table.IndexOf((byte)'\n');
-        Require(nl > 0);
-        int count = int.Parse(table[..nl]);
-        Require(count > 1 && count <= table.Length / 20);
-        var rows = table[(nl + 1)..];
-        Require(rows[(count * 20)..].StartsWith("trailer"u8));
-        int start = int.Parse(rows.Slice((count - 1) * 20, 10));
-        var prefix = Encoding.ASCII.GetBytes($"{count - 1} 0 obj\n<</Type/Metadata/Subtype/XML/Length ");
-        var original = data[start..offset];
-        Require(original.StartsWith(prefix));
-        int header = original.IndexOf(">>\nstream\n"u8);
-        Require(header > prefix.Length);
-        int length = int.Parse(original[prefix.Length..header]);
-        ReadOnlySpan<byte> suffix = "\nendstream\nendobj\n"u8;
-        Require(original[(header + 10 + length)..].SequenceEqual(suffix));
-        dest.Write(data[..start]);
-        dest.Write(prefix);
-        dest.Write(Encoding.ASCII.GetBytes($"{xmp.Length}>>\nstream\n"));
-        dest.Write(xmp);
-        dest.Write(suffix);
-        var newPosition = dest.Position;
-        dest.Write(data[offset..marker]);
-        dest.Write(Encoding.ASCII.GetBytes($"{newPosition}\n%%EOF\n"));
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            Prepare();
+            base.Write(buffer, offset, count);
+        }
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            Prepare();
+            base.Write(buffer);
+        }
+        public override void WriteByte(byte value)
+        {
+            Prepare();
+            base.WriteByte(value);
+        }
     }
 }

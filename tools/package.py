@@ -28,6 +28,8 @@ def notices(folder):
     if rid.startswith("win"):
         sources.append(cache/'avalonia.angle.windows.natives/2.1.25547.20250602/LICENSE')
     text = (root/'THIRD-PARTY.md').read_text(encoding='utf8')
+    for p in sorted((root / 'licenses').iterdir()):
+        text += "\n\n" + p.name + "\n" + p.read_text(encoding='utf8')
     for p in sources:
         text += "\n\n" + str(p.relative_to(cache)) + "\n" + p.read_text(encoding='utf-8-sig', errors='replace')
     (folder/'ThirdPartyNotices.txt').write_text(text, encoding='utf8')
@@ -53,7 +55,7 @@ with tempfile.TemporaryDirectory(dir=out) as temp:
     if rid.startswith("osx"):
         plist = dict(CFBundleName='MetaClean', CFBundleDisplayName='净签', CFBundleExecutable='MetaClean',
             CFBundlePackageType='APPL', CFBundleIconFile='AppIcon.icns', CFBundleIdentifier='app.metaclean.desktop',
-            CFBundleShortVersionString=version, CFBundleVersion='3', CFBundleInfoDictionaryVersion='6.0',
+            CFBundleShortVersionString=version, CFBundleVersion='5', CFBundleInfoDictionaryVersion='6.0',
             LSMinimumSystemVersion='14.0', NSHighResolutionCapable=True,
             NSPrincipalClass='NSApplication', NSHumanReadableCopyright='MetaClean')
         (base/'Info.plist').write_bytes(plistlib.dumps(plist))
@@ -78,6 +80,7 @@ with tempfile.TemporaryDirectory(dir=out) as temp:
     label = {"win-x64":"Windows-x64","osx-arm64":"macOS-AppleSilicon","osx-x64":"macOS-Intel"}[rid]
     target = out / f'MetaClean-{version}-{label}.zip'
     with zipfile.ZipFile(target,'w',zipfile.ZIP_DEFLATED,compresslevel=6) as z:
+        z.write(root/'使用说明.txt', '使用说明.txt')
         for p in sorted(stage.rglob('*')):
             if p.is_file():
                 z.write(p, p.relative_to(stage))

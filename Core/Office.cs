@@ -10,13 +10,17 @@ internal static class Office
     const string Dc = "http://purl.org/dc/elements/1.1/";
     const string CoreRel = "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties";
     const string CoreType = "application/vnd.openxmlformats-package.core-properties+xml";
+    const string AppNs = "http://schemas.openxmlformats.org/officeDocument/2006/extended-properties";
+    const string AppRel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties";
+    const string AppType = "application/vnd.openxmlformats-officedocument.extended-properties+xml";
     static readonly string[] Personal = ["creator", "lastModifiedBy", "description", "keywords"];
     static readonly string[] Extended = ["Company", "Manager"];
 
     static string Field(XDocument? x, string name) =>
         string.Join(" / ", x?.Root?.Elements().Where(e => e.Name.LocalName == name).Select(e => e.Value) ?? []);
 
-    public static Properties Process(string ext, byte[] data, string? author, Stream? destination)
+    public static Properties Process(string ext, byte[] data, string? author, Stream? destination,
+        bool changeTime = false, int? minutes = null)
     {
         if (!data.AsSpan().StartsWith("PK"u8))
             throw new InvalidDataException("文件已加密或不是标准 Office 文档。");
@@ -66,25 +70,35 @@ internal static class Office
         if ((core != null && core.Root?.Name.LocalName != "coreProperties") ||
             (app != null && app.Root?.Name.LocalName != "Properties"))
             throw new InvalidDataException("文档属性结构异常。");
+        int? currentTime = int.TryParse(Field(app, "TotalTime"), out int t) && t >= 0 ? t : null;
         var before = new Properties(Field(core, "creator"), Field(core, "lastModifiedBy"), Field(app, "Company"),
-            Field(app, "Manager"), Field(core, "description"), Field(core, "keywords"), Field(core, "title"), Field(core, "subject"));
-        if (author == null || destination == null) return before;
+            Field(app, "Manager"), Field(core, "description"), Field(core, "keywords"), Field(core, "title"), Field(core, "subject"), EditMinutes: currentTime);
+        if (destination == null) return before;
         var edits = new Dictionary<string, XDocument>();
-        if (core == null && (author.Length != 0 || ext == ".xlsx"))
+        void Link(string path, string relationship, string contentType)
         {
-            core = new XDocument(new XElement(XName.Get("coreProperties", CoreNs),
-                new XAttribute(XNamespace.Xmlns + "cp", CoreNs), new XAttribute(XNamespace.Xmlns + "dc", Dc)));
             string id = "rIdMetaClean";
-            while (links.Any(x => (string?)x.Attribute("Id") == id)) id += "1";
+            while (rels.Root!.Elements().Any(x => (string?)x.Attribute("Id") == id)) id += "1";
             rels.Root.Add(new XElement(rels.Root.Name.Namespace + "Relationship", new XAttribute("Id", id),
-                new XAttribute("Type", CoreRel), new XAttribute("Target", corePath)));
-            if (!types.Root!.Elements().Any(x => (string?)x.Attribute("PartName") == "/" + corePath))
+                new XAttribute("Type", relationship), new XAttribute("Target", path)));
+            if (!types.Root!.Elements().Any(x => (string?)x.Attribute("PartName") == "/" + path))
                 types.Root.Add(new XElement(types.Root.Name.Namespace + "Override",
-                    new XAttribute("PartName", "/" + corePath), new XAttribute("ContentType", CoreType)));
+                    new XAttribute("PartName", "/" + path), new XAttribute("ContentType", contentType)));
             edits[Relations] = rels;
             edits[Types] = types;
         }
-        if (core != null)
+        if (core == null && author != null && (author.Length != 0 || ext == ".xlsx"))
+        {
+            core = new XDocument(new XElement(XName.Get("coreProperties", CoreNs),
+                new XAttribute(XNamespace.Xmlns + "cp", CoreNs), new XAttribute(XNamespace.Xmlns + "dc", Dc)));
+            Link(corePath, CoreRel, CoreType);
+        }
+        if (app == null && changeTime && minutes.HasValue)
+        {
+            app = new XDocument(new XElement(XName.Get("Properties", AppNs)));
+            Link(appPath, AppRel, AppType);
+        }
+        if (core != null && author != null)
         {
             core.Root!.Elements().Where(e => Personal.Contains(e.Name.LocalName)).Remove();
             // A missing creator triggers a default author in some spreadsheet readers.
@@ -97,7 +111,14 @@ internal static class Office
         }
         if (app != null)
         {
-            app.Root!.Elements().Where(e => Extended.Contains(e.Name.LocalName)).Remove();
+            if (author != null)
+                app.Root!.Elements().Where(e => Extended.Contains(e.Name.LocalName)).Remove();
+            if (changeTime)
+            {
+                app.Root!.Elements().Where(e => e.Name.LocalName == "TotalTime").Remove();
+                if (minutes.HasValue)
+                    app.Root.Add(new XElement(app.Root.Name.Namespace + "TotalTime", minutes.Value));
+            }
             edits[appPath] = app;
         }
 

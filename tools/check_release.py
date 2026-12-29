@@ -12,11 +12,11 @@ import zipfile
 import zlib
 from pathlib import Path
 
-VERSION = '1.0.1'
+VERSION = '1.1.0'
 HASHES = {
-    'Windows-x64': '7c6453311f1fc4296b2e4b61a994b31578979b8118ad8410bc881d6740052c0f',
-    'macOS-AppleSilicon': 'a977ad90c03f223a89cfc38d17bce26b3397abf630c982e11ea1b2a81e8e0972',
-    'macOS-Intel': 'cee8d078c809e1f71e2e15727d92c9a942654b4ecd5010fac87ee99bd9192a9c',
+    'Windows-x64': 'e59c229c289f850f468e52d29a94e0d634f649d21138c3f4cce075e61dcdb7c2',
+    'macOS-AppleSilicon': 'f519d5345d13e84b7263e03c0d21a981f2a1b1ed2bc9db17b7ecffb22e972038',
+    'macOS-Intel': '64a46bf40a8707d6c9456e1a8030bf7ece49cac745775c8c7765aaef082f1086',
 }
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -83,7 +83,7 @@ def load_release_code(binary, tests):
         raise ValueError('Unexpected .NET bundle format')
     read_name(stream)
     stream.read(40)  # deps.json and runtimeconfig.json locations, flags
-    wanted = {'MetaClean.dll', 'Core.dll', 'PdfSharp.dll'}
+    wanted = {'MetaClean.dll', 'Core.dll', 'OpenMcdf.dll', 'PdfSharp.dll'}
     for _ in range(count):
         pos, size, compressed, _kind = struct.unpack('<qqqB', stream.read(25))
         name = read_name(stream)
@@ -127,10 +127,7 @@ def main():
                     proc.wait(timeout=10)
         else:
             print('Linux: managed assemblies only, no native macOS launch.', flush=True)
-        # The checks reference the app at build time. Match the pinned assembly
-        # version before loading the binaries from the archived release.
-        run('dotnet', 'build', 'Checks', '--configuration', 'Release', '-m:1',
-            f'-p:ArchivedDesktopVersion={VERSION}')
+        run('dotnet', 'build', 'Checks', '--configuration', 'Release', '-m:1')
         tests = temp / 'tests'
         shutil.copytree(ROOT / 'Checks/bin/Release/net10.0', tests)
         load_release_code(binary, tests)

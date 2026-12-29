@@ -30,3 +30,17 @@ SOFTWARE.
 
 The distribution script includes the .NET runtime, SkiaSharp, HarfBuzzSharp,
 and platform-specific third-party notices from the corresponding NuGet packages.
+
+## Document encryption
+
+ExcelEncryptor v2.0.5.1 by seijiro ikehata is included under the Apache
+License, Version 2.0 (see licenses/Apache-2.0). Source revision
+https://github.com/modeverv/setPassToExcelDotNet/tree/f02e232b7562a7081b91631db6634c4cfd5a9824
+was adapted in Core/Vendor/ExcelEncryptor for in-memory streams and OOXML
+package validation for Word, Excel and PowerPoint. The encryption algorithms
+are unchanged.
+
+OpenMcdf v3.4.0, Copyright © 2010-2026 Federico Blaseotto, Jeremy Powell.
+The unmodified library is covered by the Mozilla Public License 2.0
+(licenses/MPL-2.0). Corresponding Source Code Form is available at
+https://github.com/openmcdf/openmcdf/tree/687fae7286167035a2a1f2c7ab39720679a187a5
